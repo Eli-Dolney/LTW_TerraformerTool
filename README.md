@@ -18,14 +18,17 @@ All keys can be changed under Minecraft's **Controls** menu.
 | --- | --- |
 | `V` | Cycle the Terraformer mode or Builder Wand pattern (hold sneak to cycle backwards) |
 | `B` | Cycle the Creative Terraformer's shape |
-| `[` / `]` | Decrease/increase creative radius, add height to a Selection or two-corner wand build, or lower/raise the Structure Editor ceiling (hold sneak to step by 5) |
-| `X` | Clear the Terraformer selection or cancel the wand's first corner |
-| `G` | Open the Blueprint Book |
-| `R` | Rotate the blueprint being pasted by 90° |
-| `Z` | Undo; press again to step back through the last 10 operations |
+| `[` / `]` | Change the size: brush radius, Selection or wand box height, blocks per wand click, the copied ceiling, or the paste height (hold sneak to step by 5) |
+| `Alt` + mouse wheel | Same as `[` / `]` |
+| `X` | Clear the selection, cancel the wand's first corner, or pin/unpin a paste |
+| `G` | Open the tool menu, or the Blueprint Book with the Structure Editor |
+| `R` / `M` | Rotate by 90° / mirror the blueprint being pasted |
+| Arrow keys | Move a pinned paste |
+| `Z` / `Y` | Undo up to 20 operations / redo (creative) |
+| Left-click | Terraformer: use the block you look at as material; with sneak, add it to the mix |
 | Right-click | Apply the held tool's operation |
 
-Sneak-right-click cycles Terraformer modes, Builder Wand patterns, or the Structure Editor's Select/Paste mode as a fallback.
+The keys only act while one of the tools is held. Sneak-right-click cycles Terraformer modes, Builder Wand patterns, or the Structure Editor's Select/Paste mode as a fallback.
 
 ## Structure Editor and blueprints
 
@@ -46,9 +49,10 @@ Press `G` to open the Blueprint Book.
 
 - Type a name and press **Save Copy** to store the current selection as a blueprint.
 - Click a blueprint to load it. The right side shows its size, total block count, and every block it needs with counts. In survival each line shows how many you carry against how many are needed, in green or red.
-- **Rotate** turns the paste in 90° steps (also `R` while holding the tool). The preview box follows.
+- **Rotate** turns the paste in 90° steps (also `R` while holding the tool). The preview follows. **Mirror** flips it left to right (also `M`).
 - **Air: Clear** pastes an exact copy, removing whatever is in the blueprint's empty spaces. **Air: Keep** leaves existing blocks there, which is what you want when dropping a house onto terrain or building over something.
-- `x` deletes a blueprint.
+- **In steps / All at once** (survival) chooses whether a paste may start before you carry everything.
+- `x` deletes a blueprint after a second click. Only its author, an operator, or the owner of a single-player world can overwrite or delete it.
 
 ### Blueprint folder
 
@@ -62,23 +66,35 @@ File names are tidied to lowercase letters, numbers, `_` and `-` the next time t
 
 ### Paste
 
-Press `V` or sneak-right-click to enter **Paste** mode, aim at a block face to preview the destination, then right-click. Press `Z` to undo. Solid supports are placed first so torches, doors, beds, and other attached or multi-block pieces remain intact.
+Press `V` or sneak-right-click to enter **Paste** mode, aim at a block face and a see-through copy of the build shows where it will go, then right-click. Press `X` to pin it: it stays put while you walk around it, and the arrow keys and `[` / `]` move it one block at a time. Press `Z` to undo. Very large builds (over 60,000 visible blocks) show only their outline. Solid supports are placed first so torches, doors, beds, and other attached or multi-block pieces remain intact.
 
 ### Survival
 
 In survival the editor can copy freely, but pasting is paid for:
 
-- every block comes out of your inventory, and nothing is placed unless you carry everything needed;
+- every block comes out of your inventory, including shulker boxes and other carried containers;
+- with **All at once** nothing is placed unless you carry everything needed; with **In steps** it places what you have, lists what is missing, and pins the spot so you can fetch more and click again;
 - it only fills open space and never removes or replaces existing blocks;
 - container contents and other block-entity data are not copied;
 - blocks with no item form, such as water, are skipped;
-- undo removes the blocks without refunding them, matching the Builder Wand.
+- lava or water in a cauldron, waterlogging and crop growth are left out, because they were not paid for;
+- undo takes back the blocks that are still standing and refunds them.
+
+Item frames, paintings and armor stands are entities, not blocks, and are not copied.
 
 Craft the editor with a diamond, a book, and a stick in a diagonal line.
 
 ## Ultimate Creative Terraformer
 
-The Ultimate Terraformer only edits blocks while its holder is in creative mode. Put a block in the offhand to select the brush material; otherwise it uses the clicked block.
+The Ultimate Terraformer only edits blocks while its holder is in creative mode.
+
+### Material
+
+- **Left-click** a block to use it, or **sneak-left-click** to add it to a mix. Every block the brush places is picked at random from the mix; adding a block twice makes it twice as common. Click a block in the `G` menu to remove it.
+- With no mix, the block in your offhand is used.
+- With neither, the brush uses the clicked block, and Raise, Hill and similar modes keep the ground natural: grass on top, dirt below.
+
+Trees and plants are not treated as ground, so brushes shape the land around them.
 
 ### Modes
 
@@ -93,6 +109,9 @@ The Ultimate Terraformer only edits blocks while its holder is in creative mode.
 - **Roughen** nudges about half of the columns up or down one block so flat ground stops looking machine-made.
 - **Grade** (Selection only) builds an even slope from the first corner's height to the second corner's height — ramps, roads, and terraces.
 - **Walls** (Selection only) builds the four outer walls of the selection box and leaves the inside open.
+- **Naturalize** turns bare terrain into grass over dirt over stone.
+- **Scatter** sprinkles wild grass and flowers, or your material, over the ground. Click again for more.
+- **Drain** removes water and lava and dries waterlogged blocks.
 
 ### Shapes and large areas
 
@@ -105,17 +124,19 @@ The Ultimate Terraformer only edits blocks while its holder is in creative mode.
   3. Right-click again to apply the current mode to the whole area. For Flatten, the block you click sets the target height.
   4. `[` and `]` add height to the box for Fill, Clear, Replace, and Walls. `X` starts a new selection.
 
-Selection Flatten and Grade clear up to 48 blocks above the target height and fill up to 48 blocks below it. Selections and brushes wider than radius 16 may change up to 524,288 blocks per click; if a click reaches that budget the tool says so, and clicking again continues where it stopped. These large edits skip neighbor block updates for speed, so water or sand at the edge may not move until something touches it.
+Selection Flatten and Grade clear up to 48 blocks above the target height and fill up to 48 blocks below it. Selections and brushes wider than radius 16 may change up to 524,288 blocks per click; if a click reaches that budget the tool says so, and clicking again continues where it stopped. Water, sand and connected blocks around the edit settle afterwards, and undo covers that too.
 
-A colored wireframe previews the operation, and the top-left HUD shows the current mode, shape, radius or selection size, and controls. The tool provides Minecraft's maximum normal targeting range of 64 blocks and a server-authoritative sight-line trace up to 256 blocks, limited to loaded chunks.
+An outline that follows the ground previews the operation, and the top-left HUD shows the current mode, shape, radius or selection size, and controls. The tool provides Minecraft's maximum normal targeting range of 64 blocks and a server-authoritative sight-line trace up to 256 blocks, limited to loaded chunks.
 
 ## Survival Builder Wand
 
-Right-click a block face to place matching material using Full Face, Row, Column, Line, Stair Up, Stair Down, or Crater Fill patterns. Full Face, Row, and Column place up to 256 blocks per click.
+Right-click a block face to place matching material using Full Face, Row, Column, Bridge / Pillar, Stair Up, Stair Down, or Crater Fill patterns. `[` and `]` set how many blocks one click may place, up to 256. The outline shows exactly what will be placed, and the HUD how many blocks you carry for it.
 
-**Box Fill** and **Walls** build between two corners: right-click the first corner, then the opposite corner (up to 64 blocks per side, 4,096 blocks per build). The corners are the open spaces against the faces you click. `[` and `]` add extra height first, so two clicks on the ground can raise a full room's walls; `X` cancels the first corner. An offhand block selects the material, then matching inventory stacks are used. Each placement consumes one item and one durability point.
+**Swap** exchanges connected blocks of the clicked type for the block in your offhand and gives you the old blocks. A swap in survival cannot be undone; swap back instead.
 
-Survival undo restores the world but deliberately does not refund consumed items, preventing duplication. Craft the wand with one diamond and two sticks in a diagonal line.
+**Box Fill** and **Walls** build between two corners: right-click the first corner, then the opposite corner (up to 64 blocks per side, 4,096 blocks per build). The corners are the open spaces against the faces you click. `[` and `]` add extra height first, so two clicks on the ground can raise a full room's walls; `X` cancels the first corner. An offhand block selects the material, then matching blocks from your inventory, shulker boxes and other carried containers are used. Filled shulker boxes are never placed. Each placement consumes one item and one durability point.
+
+Undo takes back the blocks that are still standing and refunds them; blocks you have mined or replaced since are left alone, so nothing can be duplicated. The wand takes Unbreaking and Mending and is repaired with diamonds. Craft the wand with one diamond and two sticks in a diagonal line.
 
 ## Commands
 
@@ -123,19 +144,28 @@ Normal play does not require commands, but these are useful for testing and acce
 
 ```mcfunction
 /ltwterraformer undo
-/ltwterraformer mode <flatten|fill|smooth|clear|raise|lower|paint|replace|hill|valley|roughen|grade|walls>
+/ltwterraformer redo
+/ltwterraformer mode <flatten|fill|smooth|clear|raise|lower|paint|replace|hill|valley|roughen|grade|walls|naturalize|scatter|drain>
 /ltwterraformer shape <sphere|cube|cylinder|selection|next>
 /ltwterraformer radius <1..64>
+/ltwterraformer palette pick
+/ltwterraformer palette add
+/ltwterraformer palette remove <index>
+/ltwterraformer palette clear
 /ltwterraformer area clear
 /ltwterraformer area height <0..255>
-/ltwterraformer restriction <face|row|column|line|stair_up|stair_down|hole_fill|box|walls>
+/ltwterraformer restriction <face|row|column|line|stair_up|stair_down|hole_fill|box|walls|swap>
 /ltwterraformer structure save <name>
 /ltwterraformer structure load <name>
 /ltwterraformer structure delete <name>
 /ltwterraformer structure list
-/ltwterraformer structure adjust_height <-1|1>
+/ltwterraformer structure adjust_height <-16..16>
 /ltwterraformer structure refresh
 /ltwterraformer structure rotate
+/ltwterraformer structure mirror
+/ltwterraformer structure partial
+/ltwterraformer structure pin
+/ltwterraformer structure nudge <x> <y> <z>
 /ltwterraformer structure air
 /ltwterraformer structure clear
 ```
@@ -147,11 +177,11 @@ gradlew.bat build
 gradlew.bat runGameTestServer
 ```
 
-The mod JAR is written to `build/libs/ltwterraformer-0.6.0.jar`. Install the same JAR in the client and server `mods` folders.
+The mod JAR is written to `build/libs/ltwterraformer-0.7.0.jar`. Install the same JAR in the client and server `mods` folders.
 
 ## Safety
 
-Back up important worlds before testing any world-editing mod. Creative brush operations are capped at 65,536 changed blocks (524,288 for selections and brushes wider than radius 16), require loaded chunks, skip block entities and unbreakable blocks, respect the world border and interaction checks, and emit NeoForge break/place events so protection mods can cancel changes. The last 10 operations per player are kept in server memory until the server restarts.
+Back up important worlds before testing any world-editing mod. Creative brush operations are capped at 65,536 changed blocks (524,288 for selections and brushes wider than radius 16), require loaded chunks, skip block entities and unbreakable blocks, respect the world border and interaction checks, and emit NeoForge break/place events so protection mods can cancel changes. The last 20 operations per player are kept in server memory until the server restarts.
 
 ## Inspiration and license
 

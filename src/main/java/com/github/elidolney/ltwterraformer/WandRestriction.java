@@ -11,7 +11,8 @@ public enum WandRestriction {
     STAIR_DOWN("stair_down"),
     HOLE_FILL("hole_fill"),
     BOX("box"),
-    WALLS("walls");
+    WALLS("walls"),
+    SWAP("swap");
 
     private final String id;
 
@@ -40,6 +41,21 @@ public enum WandRestriction {
     /** Patterns built from two clicked corners instead of a single click. */
     public boolean twoPoint() {
         return this == BOX || this == WALLS;
+    }
+
+    /** Patterns whose size is set with the radius keys. */
+    public boolean limited() {
+        return !twoPoint() && this != HOLE_FILL;
+    }
+
+    /** Largest number of blocks one click places before the player changes it. */
+    public int defaultLimit() {
+        return this == LINE || this == STAIR_UP || this == STAIR_DOWN
+                ? WandPlacementPlanner.MAX_PROJECTED_BLOCKS : WandPlacementPlanner.MAX_BLOCKS;
+    }
+
+    public int maxLimit() {
+        return this == LINE || this == STAIR_UP || this == STAIR_DOWN ? 64 : WandPlacementPlanner.MAX_BLOCKS;
     }
 
     public static WandRestriction fromId(String id) {

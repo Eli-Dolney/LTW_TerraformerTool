@@ -24,8 +24,7 @@ public final class ModItems {
             "structure_editor",
             () -> new StructureEditorItem(new Item.Properties()
                     .stacksTo(1)
-                    .fireResistant()
-                    .attributes(creativeReach()))
+                    .fireResistant())
     );
 
     public static final DeferredItem<Item> SURVIVAL_BUILDER_WAND = ITEMS.register(
@@ -44,7 +43,7 @@ public final class ModItems {
                                 ResourceLocation.fromNamespaceAndPath(LTWTerraformerTool.MOD_ID, "creative_reach"),
                                 59.5,
                                 AttributeModifier.Operation.ADD_VALUE),
-                        EquipmentSlotGroup.HAND)
+                        EquipmentSlotGroup.MAINHAND)
                 .build();
     }
 }

@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.7.0
+
+### New
+
+- **See-through blueprint preview**: in Paste mode the build appears where it will go, turned and mirrored as it will be placed.
+- **Pin and nudge** (`X`, arrow keys, `[` / `]`): fix the paste in place, walk around it, move it block by block, then build.
+- **Mirror** blueprints (`M`).
+- **Build in steps** in survival: places what you carry, lists what is missing, and carries on from the same spot next time.
+- **Tool menu** (`G`): every mode, shape, pattern and size on one page, with an explanation on each button.
+- **Material picking and mixes**: left-click a block with the Terraformer to use it, sneak-left-click to add it to a random mix.
+- **Naturalize**, **Scatter** and **Drain** brush modes.
+- **Swap** wand pattern: exchange connected blocks for the ones in your offhand and get the old ones back.
+- **Redo** (`Y`) in creative, and 20 undo steps instead of 10.
+- The wand and survival pastes also use blocks from shulker boxes and other carried containers.
+- Adjustable size for the Full Face, Row, Column, Bridge and Swap patterns, `Alt` + mouse wheel for all sizes, and an outline of exactly what the wand will place.
+- The wand can be enchanted with Unbreaking and Mending, and repaired with diamonds.
+- The Structure Editor has its own icon; it used to share the Terraformer's.
+
+### Changed
+
+- **Survival undo now refunds.** Only blocks that are still standing are taken back, and each one is refunded once, so nothing can be duplicated.
+- Raising and lowering keep grass on top and dirt below, and brushes no longer treat trees and flowers as the ground.
+- Water, sand and connected blocks around an edit now settle straight away, and undo covers what they did.
+- Blueprints can only be overwritten or deleted by their author, an operator, or the owner of a single-player world. Deleting needs a second click.
+- Left-click no longer breaks blocks with the Terraformer, or with the Structure Editor in creative.
+- The tool keys only act while a tool is held.
+
+### Fixed
+
+- Survival pastes gave away lava in cauldrons, grown crops, extra candles and similar extras. They now cost what they are worth or are left out.
+- The Builder Wand could place a filled shulker box and lose its contents.
+- Doors, beds and tall plants placed by the wand were left as half blocks.
+- The Structure Editor extended normal mining and building reach in survival; so did a Terraformer in the offhand.
+- Undo history could carry over into another single-player world.
+- Menus ran off the screen in small windows.
+
 ## 0.6.0
 
 - Blueprints now live in one shared folder, `<game folder>/ltwterraformer/blueprints/`, so a build saved in one world can be pasted in any other. Older per-world presets still load.

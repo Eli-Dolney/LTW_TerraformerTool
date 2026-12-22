@@ -56,6 +56,23 @@ final class TerrainMath {
         return bucket == 0 ? -1 : bucket == 1 ? 1 : 0;
     }
 
+    /** Deterministic value in 0..1 per column, used to pick which columns Scatter plants. */
+    static double scatterRoll(int x, int z, long salt) {
+        return (mix(x * 341873128712L + z * 132897987541L + salt * 6364136223846793005L) >>> 11) * 0x1.0p-53;
+    }
+
+    /** Deterministic index in 0..size-1 per block, used to pick a material from a mixed brush. */
+    static int mixIndex(int x, int y, int z, int size) {
+        long hash = mix(x * 341873128712L + y * 9871236423L + z * 132897987541L);
+        return (int) Long.remainderUnsigned(hash, size);
+    }
+
+    private static long mix(long hash) {
+        hash = (hash ^ hash >>> 30) * 0xBF58476D1CE4E5B9L;
+        hash = (hash ^ hash >>> 27) * 0x94D049BB133111EBL;
+        return hash ^ hash >>> 31;
+    }
+
     /** X coordinate of a blueprint cell after {@code quarterTurns} clockwise turns inside a sizeX-by-sizeZ footprint. */
     static int rotatedX(int x, int z, int sizeX, int sizeZ, int quarterTurns) {
         return switch (quarterTurns & 3) {

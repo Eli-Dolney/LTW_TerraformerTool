@@ -12,9 +12,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -128,6 +131,35 @@ public final class CreativeTerraformerItem extends Item {
         int sizeY = Math.abs(clicked.getY() - first.get().getY()) + 1;
         player.displayClientMessage(Component.translatable("message.ltwterraformer.area_corner_two",
                 sizeX, sizeY, sizeZ), true);
+        return true;
+    }
+
+    /**
+     * Makes the block the player looks at the brush material. With {@code add} it joins the current mix instead;
+     * adding the same block again makes it more common.
+     */
+    static boolean pickMaterial(Player player, ItemStack stack, boolean add) {
+        HitResult hit = player.pick(REMOTE_REACH, 1.0F, false);
+        if (!player.getAbilities().instabuild || !(hit instanceof BlockHitResult blockHit)
+                || hit.getType() != HitResult.Type.BLOCK) {
+            return false;
+        }
+        BlockState state = player.level().getBlockState(blockHit.getBlockPos());
+        if (state.isAir() || state.hasBlockEntity() || state.hasProperty(BlockStateProperties.BED_PART)) {
+            player.displayClientMessage(Component.translatable("message.ltwterraformer.palette_unusable",
+                    state.getBlock().getName()).withStyle(ChatFormatting.YELLOW), true);
+            return false;
+        }
+        List<BlockState> palette = add ? new ArrayList<>(ToolData.palette(stack)) : new ArrayList<>();
+        if (palette.size() >= ToolData.MAX_PALETTE) {
+            player.displayClientMessage(Component.translatable("message.ltwterraformer.palette_full",
+                    ToolData.MAX_PALETTE).withStyle(ChatFormatting.YELLOW), true);
+            return false;
+        }
+        palette.add(state);
+        ToolData.setPalette(stack, palette);
+        player.displayClientMessage(Component.translatable(add ? "message.ltwterraformer.palette_added"
+                : "message.ltwterraformer.palette_set", state.getBlock().getName()), true);
         return true;
     }
 

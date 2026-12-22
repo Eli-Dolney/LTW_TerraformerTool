@@ -28,6 +28,15 @@ final class WandPlacementPlanner {
 
     static List<BlockPos> plan(Level level, BlockPos origin, Direction face, WandRestriction restriction,
                                Direction playerDirection) {
+        return plan(level, origin, face, restriction, playerDirection, restriction.defaultLimit());
+    }
+
+    /**
+     * Positions one click would change. For Swap these are the existing blocks to exchange; for every other pattern
+     * they are open spaces to build in.
+     */
+    static List<BlockPos> plan(Level level, BlockPos origin, Direction face, WandRestriction restriction,
+                               Direction playerDirection, int limit) {
         if (restriction == WandRestriction.HOLE_FILL) {
             return planHoleFill(level, origin);
         }
@@ -37,9 +46,10 @@ final class WandPlacementPlanner {
         }
         if (restriction == WandRestriction.LINE || restriction == WandRestriction.STAIR_UP
                 || restriction == WandRestriction.STAIR_DOWN) {
-            return planProjection(level, origin, face, restriction, playerDirection);
+            return planProjection(level, origin, face, restriction, playerDirection, limit);
         }
 
+        boolean swap = restriction == WandRestriction.SWAP;
         BlockState matching = level.getBlockState(origin);
         Direction[] traversal = traversalDirections(face, restriction, playerDirection);
         ArrayDeque<BlockPos> queue = new ArrayDeque<>();
@@ -47,7 +57,7 @@ final class WandPlacementPlanner {
         List<BlockPos> targets = new ArrayList<>();
         queue.add(origin);
 
-        while (!queue.isEmpty() && visited.size() < MAX_SCANNED_BLOCKS && targets.size() < MAX_BLOCKS) {
+        while (!queue.isEmpty() && visited.size() < MAX_SCANNED_BLOCKS && targets.size() < limit) {
             BlockPos support = queue.removeFirst();
             if (!visited.add(support) || !level.getBlockState(support).is(matching.getBlock())) {
                 continue;
@@ -56,7 +66,7 @@ final class WandPlacementPlanner {
             BlockPos target = support.relative(face);
             BlockState old = level.getBlockState(target);
             if (level.getBlockEntity(target) == null && (old.isAir() || old.canBeReplaced())) {
-                targets.add(target.immutable());
+                targets.add(swap ? support.immutable() : target.immutable());
             }
 
             for (Direction direction : traversal) {
@@ -105,14 +115,15 @@ final class WandPlacementPlanner {
     }
 
     private static List<BlockPos> planProjection(Level level, BlockPos origin, Direction face,
-                                                  WandRestriction restriction, Direction playerDirection) {
+                                                  WandRestriction restriction, Direction playerDirection,
+                                                  int limit) {
         List<BlockPos> targets = new ArrayList<>();
         boolean stairs = restriction != WandRestriction.LINE;
         boolean sideClick = face.getAxis().isHorizontal();
         Direction travel = stairs && !sideClick ? playerDirection : face;
         int verticalStep = restriction == WandRestriction.STAIR_UP ? 1 : -1;
 
-        for (int distance = 1; distance <= MAX_PROJECTED_BLOCKS; distance++) {
+        for (int distance = 1; distance <= limit; distance++) {
             BlockPos target = origin.relative(travel, distance);
             if (stairs) {
                 int verticalDistance = sideClick ? distance - 1 : distance;
@@ -174,7 +185,7 @@ final class WandPlacementPlanner {
     }
 
     private static Direction[] traversalDirections(Direction face, WandRestriction restriction, Direction playerDirection) {
-        if (restriction == WandRestriction.FACE) {
+        if (restriction == WandRestriction.FACE || restriction == WandRestriction.SWAP) {
             return switch (face.getAxis()) {
                 case X -> new Direction[]{Direction.UP, Direction.DOWN, Direction.NORTH, Direction.SOUTH};
                 case Y -> new Direction[]{Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};

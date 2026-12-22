@@ -14,22 +14,33 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.CommonHooks;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.event.EventHooks;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public final class SurvivalBuilderWandItem extends Item {
+    /** Obsidian and tougher blocks have to be mined properly. */
+    private static final float MAX_SWAP_HARDNESS = 25.0F;
+
     public SurvivalBuilderWandItem(Properties properties) {
         super(properties);
     }
@@ -89,16 +100,24 @@ public final class SurvivalBuilderWandItem extends Item {
             ToolData.clearWandCorner(wand);
         } else {
             planned = WandPlacementPlanner.plan(level, context.getClickedPos(), context.getClickedFace(),
-                    restriction, player.getDirection());
+                    restriction, player.getDirection(), ToolData.wandLimit(wand));
             placementFace = restriction == WandRestriction.HOLE_FILL ? Direction.UP : context.getClickedFace();
+        }
+        if (restriction == WandRestriction.SWAP && level.getBlockState(context.getClickedPos()).is(material.blockItem().getBlock())) {
+            player.displayClientMessage(Component.translatable("message.ltwterraformer.swap_needs_block")
+                    .withStyle(ChatFormatting.YELLOW), true);
+            return InteractionResult.FAIL;
         }
         int remainingDurability = wand.getMaxDamage() - wand.getDamageValue();
         int placementLimit = Math.min(material.availableCount(serverPlayer), remainingDurability);
-        int placed = placePattern(level, serverPlayer, context, material, planned, placementFace, placementLimit);
+        int placed = restriction == WandRestriction.SWAP
+                ? swapPattern(level, serverPlayer, context, material, planned, placementLimit)
+                : placePattern(level, serverPlayer, context, material, planned, placementFace, placementLimit);
         if (placed > 0) {
             EquipmentSlot slot = context.getHand() == InteractionHand.MAIN_HAND ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND;
             wand.hurtAndBreak(placed, serverPlayer, slot);
-            player.displayClientMessage(Component.translatable("message.ltwterraformer.placed", placed), true);
+            player.displayClientMessage(Component.translatable(restriction == WandRestriction.SWAP
+                    ? "message.ltwterraformer.swapped" : "message.ltwterraformer.placed", placed), true);
             return InteractionResult.SUCCESS;
         }
         player.displayClientMessage(Component.translatable(
@@ -129,44 +148,152 @@ public final class SurvivalBuilderWandItem extends Item {
     private static int placePattern(ServerLevel level, ServerPlayer player, UseOnContext context,
                                     WandMaterialSource material, List<BlockPos> planned, Direction placementFace,
                                     int placementLimit) {
-        BlockPos origin = context.getClickedPos();
         List<UndoManager.Change> changes = new ArrayList<>();
+        Block block = material.blockItem().getBlock();
+        ItemStack stack = new ItemStack(material.blockItem());
+        int placed = 0;
 
         for (BlockPos target : planned) {
-            if (changes.size() >= placementLimit || !material.available(player)) {
+            if (placed >= placementLimit) {
                 break;
             }
-
-            BlockPos support = target.relative(placementFace.getOpposite());
             BlockState old = level.getBlockState(target);
-            if (level.getWorldBorder().isWithinBounds(target) && level.mayInteract(player, target)
-                    && player.mayUseItemAt(target, placementFace, context.getItemInHand())
-                    && level.getBlockEntity(target) == null && (old.isAir() || old.canBeReplaced())) {
-                BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(support), placementFace, support, false);
-                BlockPlaceContext placementContext = new BlockPlaceContext(
-                        player, context.getHand(), material.currentStack(player), hit);
-                BlockState placedState = material.blockItem().getBlock().getStateForPlacement(placementContext);
-                if (placedState != null && placedState.canSurvive(level, target)
-                        && level.isUnobstructed(placedState, target, CollisionContext.of(player))) {
-                    BlockSnapshot snapshot = BlockSnapshot.create(level.dimension(), level, target, 3);
-                    if (!level.setBlock(target, placedState, 3)) {
-                        continue;
-                    }
-                    if (EventHooks.onBlockPlace(player, snapshot, placementFace)) {
-                        snapshot.restore(3);
-                        continue;
-                    }
-                    changes.add(new UndoManager.Change(target.immutable(), old));
-                    material.consume(player);
-                }
+            if (!mayEdit(level, player, context, target, placementFace) || !old.isAir() && !old.canBeReplaced()) {
+                continue;
             }
+            BlockState state = placementState(player, context, block, stack, target, placementFace);
+            if (state == null || !state.canSurvive(level, target)
+                    || !level.isUnobstructed(state, target, CollisionContext.of(player))) {
+                continue;
+            }
+            Map<BlockPos, BlockState> around = new HashMap<>();
+            for (Direction direction : Direction.values()) {
+                BlockPos neighbour = target.relative(direction);
+                around.put(neighbour, level.getBlockState(neighbour));
+            }
+            BlockSnapshot snapshot = BlockSnapshot.create(level.dimension(), level, target, 3);
+            if (!level.setBlock(target, state, 3)) {
+                continue;
+            }
+            if (EventHooks.onBlockPlace(player, snapshot, placementFace) || !material.consume(player, 1)) {
+                snapshot.restore(3);
+                continue;
+            }
+            // Doors, beds and tall plants place their other half here.
+            block.setPlacedBy(level, target, level.getBlockState(target), player, stack);
+            boolean paid = !player.getAbilities().instabuild;
+            changes.add(new UndoManager.Change(target.immutable(), old, null, state,
+                    paid ? material.blockItem() : null, 1));
+            around.forEach((pos, before) -> {
+                BlockState now = level.getBlockState(pos);
+                if (now.is(block) && !before.is(block)) {
+                    changes.add(new UndoManager.Change(pos, before, null, now, null, 0));
+                }
+            });
+            placed++;
         }
 
         if (!changes.isEmpty()) {
             UndoManager.remember(player, level, changes);
-            BlockState soundState = material.blockItem().getBlock().defaultBlockState();
-            level.playSound(null, origin, soundState.getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0F, 0.9F);
+            playSound(level, context, block);
         }
-        return changes.size();
+        return placed;
+    }
+
+    /**
+     * Exchanges existing blocks for the chosen material. In survival the old blocks are handed over as if mined with
+     * a diamond pickaxe, which is why the exchange cannot be undone there: swapping back costs the same as going on.
+     */
+    private static int swapPattern(ServerLevel level, ServerPlayer player, UseOnContext context,
+                                   WandMaterialSource material, List<BlockPos> planned, int placementLimit) {
+        Block block = material.blockItem().getBlock();
+        ItemStack stack = new ItemStack(material.blockItem());
+        boolean creative = player.getAbilities().instabuild;
+        List<UndoManager.Change> changes = new ArrayList<>();
+        int swapped = 0;
+        for (BlockPos target : planned) {
+            if (swapped >= placementLimit) {
+                break;
+            }
+            BlockState old = level.getBlockState(target);
+            float hardness = old.getDestroySpeed(level, target);
+            if (!mayEdit(level, player, context, target, context.getClickedFace()) || hardness < 0
+                    || !creative && hardness >= MAX_SWAP_HARDNESS || old.hasProperty(BlockStateProperties.BED_PART)
+                    || old.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+                continue;
+            }
+            // Stairs stay facing the same way when swapped for other stairs, and so on.
+            BlockState state = block.getClass() == old.getBlock().getClass() ? block.withPropertiesOf(old)
+                    : placementState(player, context, block, stack, target, context.getClickedFace());
+            if (state != null && !creative) {
+                state = BlockCost.survivalState(state);
+            }
+            if (state == null || state.hasProperty(BlockStateProperties.BED_PART)
+                    || state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF) || !state.canSurvive(level, target)
+                    || !level.isUnobstructed(state, target, CollisionContext.of(player))) {
+                continue;
+            }
+            int cost = BlockCost.count(state);
+            if (!creative && MaterialStock.count(player, material.blockItem()) < cost) {
+                break;
+            }
+            if (CommonHooks.fireBlockBreak(level, player.gameMode.getGameModeForPlayer(), player, target, old).isCanceled()) {
+                continue;
+            }
+            List<ItemStack> drops = creative ? List.of()
+                    : Block.getDrops(old, level, target, null, player, new ItemStack(Items.DIAMOND_PICKAXE));
+            BlockSnapshot snapshot = BlockSnapshot.create(level.dimension(), level, target, 3);
+            if (!level.setBlock(target, state, 3)) {
+                continue;
+            }
+            if (EventHooks.onBlockPlace(player, snapshot, context.getClickedFace())) {
+                snapshot.restore(3);
+                continue;
+            }
+            material.consume(player, cost);
+            for (ItemStack drop : drops) {
+                if (!player.getInventory().add(drop)) {
+                    player.drop(drop, false);
+                }
+            }
+            changes.add(new UndoManager.Change(target.immutable(), old));
+            swapped++;
+        }
+        if (swapped > 0) {
+            if (creative) {
+                UndoManager.remember(player, level, changes);
+            }
+            playSound(level, context, block);
+        }
+        return swapped;
+    }
+
+    private static boolean mayEdit(ServerLevel level, ServerPlayer player, UseOnContext context, BlockPos target,
+                                   Direction face) {
+        return level.isLoaded(target) && level.getWorldBorder().isWithinBounds(target) && level.mayInteract(player, target)
+                && player.mayUseItemAt(target, face, context.getItemInHand()) && level.getBlockEntity(target) == null;
+    }
+
+    @Nullable
+    private static BlockState placementState(ServerPlayer player, UseOnContext context, Block block, ItemStack stack,
+                                             BlockPos target, Direction face) {
+        BlockPos support = target.relative(face.getOpposite());
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(support), face, support, false);
+        return block.getStateForPlacement(new BlockPlaceContext(player, context.getHand(), stack, hit));
+    }
+
+    private static void playSound(ServerLevel level, UseOnContext context, Block block) {
+        level.playSound(null, context.getClickedPos(), block.defaultBlockState().getSoundType().getPlaceSound(),
+                SoundSource.BLOCKS, 1.0F, 0.9F);
+    }
+
+    @Override
+    public int getEnchantmentValue(ItemStack stack) {
+        return 10;
+    }
+
+    @Override
+    public boolean isValidRepairItem(ItemStack wand, ItemStack repair) {
+        return repair.is(Items.DIAMOND);
     }
 }

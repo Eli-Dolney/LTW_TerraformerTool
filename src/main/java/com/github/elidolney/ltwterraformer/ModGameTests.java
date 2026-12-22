@@ -217,7 +217,9 @@ public final class ModGameTests {
 
         int wandRestored = UndoManager.undo(player);
         helper.assertTrue(wandRestored == 9, "Expected nine wand blocks to be undoable, got " + wandRestored);
-        helper.assertTrue(material.getCount() == 3, "Undo must not refund survival blocks");
+        int returned = MaterialStock.count(player, material.getItem());
+        helper.assertTrue(returned == 12, "Undo should hand the nine blocks back, found " + returned);
+        player.getInventory().items.replaceAll(stack -> stack.is(material.getItem()) ? ItemStack.EMPTY : stack);
         for (BlockPos target : faceTargets) {
             helper.assertTrue(level.getBlockState(target).isAir(), "Wand undo did not restore air at " + target);
         }
@@ -259,7 +261,9 @@ public final class ModGameTests {
         }
         int lineRestored = UndoManager.undo(player);
         helper.assertTrue(lineRestored == 4, "Expected four projected blocks to be undoable");
-        helper.assertTrue(lineMaterial.isEmpty(), "Undo must not refund projected survival blocks");
+        helper.assertTrue(MaterialStock.count(player, net.minecraft.world.item.Items.DIRT) == 4, "Undo should refund the four projected blocks");
+        player.getInventory().clearContent();
+        player.setItemInHand(InteractionHand.MAIN_HAND, wand);
 
         BlockPos fillGround = helper.absolutePos(new BlockPos(10, 40, 10));
         int fillRadiusSquared = WandPlacementPlanner.HOLE_FILL_RADIUS * WandPlacementPlanner.HOLE_FILL_RADIUS;
