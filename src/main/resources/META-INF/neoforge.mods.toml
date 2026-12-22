@@ -10,7 +10,7 @@ displayName="${mod_name}"
 displayURL="https://github.com/Eli-Dolney/LTW_TerraformerTool"
 authors="Eli Dolney"
 description='''
-Creative terrain brushes and a survival-friendly builder wand for MineColonies worlds.
+Creative terrain brushes, a survival builder wand and a blueprint tool that copies builds between worlds.
 '''
 
 [[dependencies.${mod_id}]]

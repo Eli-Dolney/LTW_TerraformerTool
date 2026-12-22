@@ -15,7 +15,10 @@ public enum TerraformMode {
     VALLEY("valley"),
     ROUGHEN("roughen"),
     GRADE("grade"),
-    WALLS("walls");
+    WALLS("walls"),
+    NATURALIZE("naturalize"),
+    SCATTER("scatter"),
+    DRAIN("drain");
 
     private final String id;
 
@@ -48,7 +51,7 @@ public enum TerraformMode {
 
     /** Modes that edit a 3D volume rather than the terrain surface. */
     public boolean editsVolume() {
-        return this == FILL || this == CLEAR || this == REPLACE || this == WALLS;
+        return this == FILL || this == CLEAR || this == REPLACE || this == WALLS || this == DRAIN;
     }
 
     public static TerraformMode fromId(String id) {

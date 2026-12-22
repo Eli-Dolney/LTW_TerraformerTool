@@ -14,24 +14,28 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BedPart;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
-import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.storage.LevelResource;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -49,6 +53,8 @@ public final class StructureLibrary {
     public static final int MAX_MATERIAL_LINES = 64;
     public static final String CLIPBOARD_NAME = "__clipboard";
     private static final int FORMAT_VERSION = 2;
+    private static final String AUTHOR = "author";
+    private static final long MAX_FILE_BYTES = 256L * 1024L * 1024L;
 
     private StructureLibrary() {
     }
@@ -75,6 +81,9 @@ public final class StructureLibrary {
         if (name.isEmpty()) {
             player.displayClientMessage(Component.translatable("message.ltwterraformer.structure_invalid_name")
                     .withStyle(ChatFormatting.RED), false);
+            return false;
+        }
+        if (!mayChange(player, name)) {
             return false;
         }
         StoredStructure structure = captureSelection(player, stack);
@@ -107,6 +116,9 @@ public final class StructureLibrary {
         if (name.isEmpty()) {
             return false;
         }
+        if (!mayChange(player, name)) {
+            return false;
+        }
         try {
             boolean deleted = Files.deleteIfExists(sharedPath(name));
             deleted |= Files.deleteIfExists(playerPath(player, name));
@@ -124,6 +136,38 @@ public final class StructureLibrary {
                     .withStyle(ChatFormatting.RED), false);
             return false;
         }
+    }
+
+    /**
+     * The blueprint folder is shared by everyone on a server, so players may only overwrite or delete their own
+     * files. Operators and the owner of a singleplayer world may change all of them.
+     */
+    private static boolean mayChange(ServerPlayer player, String name) {
+        if (player.hasPermissions(2) || player.getServer().isSingleplayerOwner(player.getGameProfile())) {
+            return true;
+        }
+        Path file = sharedPath(name);
+        String problem = null;
+        if (Files.isRegularFile(file)) {
+            try {
+                CompoundTag root = NbtIo.readCompressed(file, NbtAccounter.create(MAX_FILE_BYTES));
+                if (!root.hasUUID(AUTHOR) || !root.getUUID(AUTHOR).equals(player.getUUID())) {
+                    problem = "message.ltwterraformer.structure_not_yours";
+                }
+            } catch (IOException | RuntimeException exception) {
+                problem = "message.ltwterraformer.structure_not_yours";
+            }
+        } else {
+            Set<String> names = new TreeSet<>();
+            collectNames(blueprintFolder(), names, false);
+            if (names.size() >= MAX_LISTED_BLUEPRINTS) {
+                problem = "message.ltwterraformer.structure_library_full";
+            }
+        }
+        if (problem != null) {
+            player.displayClientMessage(Component.translatable(problem, name).withStyle(ChatFormatting.RED), false);
+        }
+        return problem == null;
     }
 
     /**
@@ -194,7 +238,9 @@ public final class StructureLibrary {
 
         int rotation = ToolData.pasteRotation(stack);
         Rotation stateRotation = Rotation.values()[rotation];
+        boolean mirror = ToolData.pasteMirror(stack);
         boolean survival = !player.getAbilities().instabuild;
+        boolean partial = survival && ToolData.pastePartial(stack);
         boolean skipAir = survival || ToolData.pasteSkipAir(stack);
         Vec3i source = structure.size();
         boolean quarterTurn = (rotation & 1) == 1;
@@ -212,14 +258,17 @@ public final class StructureLibrary {
         List<BlockEntry> planned = new ArrayList<>();
         Map<Item, Integer> needed = new LinkedHashMap<>();
         for (BlockEntry entry : structure.blocks()) {
-            BlockState state = rotation == 0 ? entry.state() : entry.state().rotate(stateRotation);
+            BlockState state = transform(entry.state(), mirror, stateRotation);
+            if (state.is(Blocks.STRUCTURE_VOID)) {
+                continue;
+            }
+            if (survival) {
+                state = BlockCost.survivalState(state);
+            }
             if (state.isAir() && skipAir) {
                 continue;
             }
-            BlockPos relative = new BlockPos(
-                    TerrainMath.rotatedX(entry.relative().getX(), entry.relative().getZ(), source.getX(), source.getZ(), rotation),
-                    entry.relative().getY(),
-                    TerrainMath.rotatedZ(entry.relative().getX(), entry.relative().getZ(), source.getX(), source.getZ(), rotation));
+            BlockPos relative = transform(entry.relative(), source, mirror, rotation);
             BlockPos target = origin.offset(relative);
             BlockState old = level.getBlockState(target);
             if (survival) {
@@ -227,76 +276,132 @@ public final class StructureLibrary {
                 if (!old.isAir() && !old.canBeReplaced() || level.getBlockEntity(target) != null) {
                     continue;
                 }
-                Item cost = costItem(state);
-                if (cost == null && !isSecondHalf(state)) {
+                if (BlockCost.item(state) == null && !BlockCost.isSecondHalf(state)) {
                     continue;
                 }
-                if (cost != null) {
-                    needed.merge(cost, costCount(state), Integer::sum);
-                }
             }
-            if (!level.getWorldBorder().isWithinBounds(target) || !level.mayInteract(player, target)
-                    || old.getDestroySpeed(level, target) < 0) {
+            if (!level.isOutsideBuildHeight(target) && (!level.getWorldBorder().isWithinBounds(target)
+                    || !level.mayInteract(player, target) || old.getDestroySpeed(level, target) < 0)) {
                 player.displayClientMessage(Component.translatable("message.ltwterraformer.structure_blocked",
                         target.getX(), target.getY(), target.getZ()).withStyle(ChatFormatting.RED), true);
                 return 0;
             }
+            if (level.isOutsideBuildHeight(target)) {
+                continue;
+            }
+            Item cost = survival ? BlockCost.item(state) : null;
+            if (cost != null) {
+                needed.merge(cost, BlockCost.count(state), Integer::sum);
+            }
             planned.add(new BlockEntry(relative, state, survival ? null : entry.blockEntityData()));
         }
 
-        if (survival) {
-            String missing = describeMissing(player, needed);
-            if (!missing.isEmpty()) {
-                player.displayClientMessage(Component.translatable("message.ltwterraformer.structure_missing_materials",
-                        missing).withStyle(ChatFormatting.RED), false);
-                return 0;
-            }
+        String missing = survival ? describeMissing(player, needed) : "";
+        if (!missing.isEmpty() && !partial) {
+            player.displayClientMessage(Component.translatable("message.ltwterraformer.structure_missing_materials",
+                    missing).withStyle(ChatFormatting.RED), false);
+            return 0;
         }
 
+        Map<Item, Integer> stock = new HashMap<>();
+        needed.keySet().forEach(item -> stock.put(item, MaterialStock.count(player, item)));
         List<UndoManager.Change> changes = new ArrayList<>();
         planned.sort(Comparator.comparingInt(entry -> placementPriority(level, origin.offset(entry.relative()), entry)));
+        Map<Item, Integer> spent = new HashMap<>();
         List<BlockEntry> placed = new ArrayList<>();
         for (BlockEntry entry : planned) {
-            if (TerrainOperations.setCopiedBlock(level, player, origin.offset(entry.relative()), entry.state(),
-                    changes, entry.blockEntityData() != null)) {
+            BlockPos target = origin.offset(entry.relative());
+            BlockState state = entry.state();
+            Item cost = survival ? BlockCost.item(state) : null;
+            int count = cost == null ? 0 : BlockCost.count(state);
+            if (survival && (cost != null && stock.get(cost) < count || cost == null
+                    && !level.getBlockState(BlockCost.firstHalf(target, state)).is(state.getBlock()))) {
+                // Out of this block, or the half of the door or bed that pays for this one is not standing.
+                continue;
+            }
+            if (TerrainOperations.setCopiedBlock(level, player, target, state, changes,
+                    entry.blockEntityData() != null, cost, count)) {
                 placed.add(entry);
+                if (cost != null) {
+                    stock.merge(cost, -count, Integer::sum);
+                    spent.merge(cost, count, Integer::sum);
+                }
             }
         }
         for (BlockEntry entry : placed) {
-            if (entry.blockEntityData() == null) {
+            BlockEntity blockEntity = entry.blockEntityData() == null
+                    ? null : level.getBlockEntity(origin.offset(entry.relative()));
+            if (blockEntity != null) {
+                UndoManager.loadBlockEntity(level, blockEntity, entry.blockEntityData());
+            }
+        }
+        spent.forEach((item, count) -> MaterialStock.take(player, item, count));
+        if (!changes.isEmpty()) {
+            TerrainOperations.settle(level, changes, true, survival, survival);
+            UndoManager.remember(player, level, changes);
+            level.playSound(null, origin, SoundEvents.STONE_PLACE, SoundSource.BLOCKS, 1.0F, 0.8F);
+        }
+        if (!missing.isEmpty()) {
+            if (!placed.isEmpty()) {
+                // Keep the spot, so the next click carries on with the same building.
+                ToolData.setPastePin(stack, origin, level.dimension().location().toString());
+            }
+            player.displayClientMessage(Component.translatable("message.ltwterraformer.structure_partial",
+                    placed.size(), missing).withStyle(ChatFormatting.GOLD), false);
+        } else {
+            player.displayClientMessage(Component.translatable(
+                    "message.ltwterraformer.structure_pasted", displayName(name), placed.size()), true);
+        }
+        return placed.size();
+    }
+
+    static BlockState transform(BlockState state, boolean mirror, Rotation rotation) {
+        BlockState flipped = mirror ? state.mirror(Mirror.FRONT_BACK) : state;
+        return rotation == Rotation.NONE ? flipped : flipped.rotate(rotation);
+    }
+
+    static BlockPos transform(BlockPos relative, Vec3i size, boolean mirror, int rotation) {
+        int x = mirror ? size.getX() - 1 - relative.getX() : relative.getX();
+        return new BlockPos(
+                TerrainMath.rotatedX(x, relative.getZ(), size.getX(), size.getZ(), rotation),
+                relative.getY(),
+                TerrainMath.rotatedZ(x, relative.getZ(), size.getX(), size.getZ(), rotation));
+    }
+
+    /** Sends the active blueprint's visible blocks to the player so the paste can be previewed. */
+    static void sendPreview(ServerPlayer player, ItemStack stack) {
+        StoredStructure structure = read(player, ToolData.activeStructure(stack));
+        if (structure == null) {
+            return;
+        }
+        Vec3i size = structure.size();
+        int volume = size.getX() * size.getY() * size.getZ();
+        BlockState[] cells = new BlockState[volume];
+        BitSet solid = new BitSet(volume);
+        for (BlockEntry entry : structure.blocks()) {
+            int index = BlueprintPreview.index(entry.relative().getX(), entry.relative().getY(), entry.relative().getZ(), size);
+            cells[index] = entry.state();
+            if (entry.state().canOcclude()
+                    && entry.state().isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {
+                solid.set(index);
+            }
+        }
+        IntArrayList visible = new IntArrayList();
+        for (int index = 0; index < volume; index++) {
+            if (cells[index] == null || cells[index].isAir() || cells[index].is(Blocks.STRUCTURE_VOID)
+                    || BlueprintPreview.enclosed(index, size, solid)) {
                 continue;
             }
-            BlockPos target = origin.offset(entry.relative());
-            BlockEntity blockEntity = level.getBlockEntity(target);
-            if (blockEntity != null) {
-                CompoundTag data = entry.blockEntityData().copy();
-                data.putInt("x", target.getX());
-                data.putInt("y", target.getY());
-                data.putInt("z", target.getZ());
-                blockEntity.loadWithComponents(data, level.registryAccess());
-                blockEntity.setChanged();
+            if (visible.size() >= BlueprintPreview.MAX_BLOCKS * 2) {
+                // Too large to draw block by block; the client keeps to the outline.
+                visible.clear();
+                break;
             }
+            visible.add(index);
+            visible.add(Block.getId(cells[index]));
         }
-        for (int i = placed.size() - 1; i >= 0; i--) {
-            BlockEntry entry = placed.get(i);
-            level.blockUpdated(origin.offset(entry.relative()), entry.state().getBlock());
-        }
-        if (survival) {
-            Map<Item, Integer> spent = new HashMap<>();
-            for (BlockEntry entry : placed) {
-                Item cost = costItem(entry.state());
-                if (cost != null) {
-                    spent.merge(cost, costCount(entry.state()), Integer::sum);
-                }
-            }
-            spent.forEach((item, count) -> consume(player, item, count));
-        }
-        if (!changes.isEmpty()) {
-            UndoManager.remember(player, level, changes);
-        }
-        player.displayClientMessage(Component.translatable(
-                "message.ltwterraformer.structure_pasted", displayName(name), changes.size()), true);
-        return changes.size();
+        PacketDistributor.sendToPlayer(player, new BlueprintPreview(
+                ToolData.activeRevision(stack), size, visible.toIntArray(), solid.toByteArray()));
     }
 
     public static String normalizeName(String input) {
@@ -316,6 +421,8 @@ public final class StructureLibrary {
     private static void activate(ItemStack stack, String name, StoredStructure structure) {
         ToolData.setActiveStructure(stack, name, structure.size());
         ToolData.setActiveMaterials(stack, materialLines(structure), solidBlockCount(structure));
+        ToolData.setActiveRevision(stack, System.nanoTime());
+        ToolData.clearPastePin(stack);
     }
 
     private static int solidBlockCount(StoredStructure structure) {
@@ -332,9 +439,10 @@ public final class StructureLibrary {
     private static List<String> materialLines(StoredStructure structure) {
         Map<Item, Integer> counts = new HashMap<>();
         for (BlockEntry entry : structure.blocks()) {
-            Item cost = costItem(entry.state());
+            BlockState state = BlockCost.survivalState(entry.state());
+            Item cost = BlockCost.item(state);
             if (cost != null) {
-                counts.merge(cost, costCount(entry.state()), Integer::sum);
+                counts.merge(cost, BlockCost.count(state), Integer::sum);
             }
         }
         List<Map.Entry<Item, Integer>> sorted = new ArrayList<>(counts.entrySet());
@@ -353,59 +461,11 @@ public final class StructureLibrary {
         return lines;
     }
 
-    /** The item a survival player pays for this block, or null when it has no item or is the free half of a pair. */
-    private static Item costItem(BlockState state) {
-        if (state.isAir() || isSecondHalf(state)) {
-            return null;
-        }
-        Item item = state.getBlock().asItem();
-        return item == Items.AIR ? null : item;
-    }
-
-    private static int costCount(BlockState state) {
-        return state.hasProperty(BlockStateProperties.SLAB_TYPE)
-                && state.getValue(BlockStateProperties.SLAB_TYPE) == SlabType.DOUBLE ? 2 : 1;
-    }
-
-    /** Upper door/plant halves and bed heads come with the item that pays for their other half. */
-    private static boolean isSecondHalf(BlockState state) {
-        if (state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
-                && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) {
-            return true;
-        }
-        return state.hasProperty(BlockStateProperties.BED_PART)
-                && state.getValue(BlockStateProperties.BED_PART) == BedPart.HEAD;
-    }
-
-    private static int inventoryCount(ServerPlayer player, Item item) {
-        int count = 0;
-        for (ItemStack stack : player.getInventory().items) {
-            if (stack.getItem() == item) {
-                count += stack.getCount();
-            }
-        }
-        return count;
-    }
-
-    private static void consume(ServerPlayer player, Item item, int amount) {
-        int remaining = amount;
-        for (ItemStack stack : player.getInventory().items) {
-            if (remaining <= 0) {
-                break;
-            }
-            if (stack.getItem() == item) {
-                int taken = Math.min(remaining, stack.getCount());
-                stack.shrink(taken);
-                remaining -= taken;
-            }
-        }
-    }
-
     private static String describeMissing(ServerPlayer player, Map<Item, Integer> needed) {
         List<String> missing = new ArrayList<>();
         int more = 0;
         for (Map.Entry<Item, Integer> entry : needed.entrySet()) {
-            int shortBy = entry.getValue() - inventoryCount(player, entry.getKey());
+            int shortBy = entry.getValue() - MaterialStock.count(player, entry.getKey());
             if (shortBy <= 0) {
                 continue;
             }
@@ -473,6 +533,7 @@ public final class StructureLibrary {
     private static boolean write(ServerPlayer player, String name, StoredStructure structure) {
         CompoundTag root = new CompoundTag();
         root.putInt("format", FORMAT_VERSION);
+        root.putUUID(AUTHOR, player.getUUID());
         root.putInt("size_x", structure.size().getX());
         root.putInt("size_y", structure.size().getY());
         root.putInt("size_z", structure.size().getZ());
@@ -525,7 +586,7 @@ public final class StructureLibrary {
             }
         }
         try {
-            CompoundTag root = NbtIo.readCompressed(source, NbtAccounter.create(256L * 1024L * 1024L));
+            CompoundTag root = NbtIo.readCompressed(source, NbtAccounter.create(MAX_FILE_BYTES));
             var blockLookup = player.serverLevel().holderLookup(Registries.BLOCK);
             if (root.getInt("format") == FORMAT_VERSION) {
                 return readPaletteFormat(root, blockLookup);
@@ -663,6 +724,9 @@ public final class StructureLibrary {
     }
 
     private static int placementPriority(ServerLevel level, BlockPos target, BlockEntry entry) {
+        if (BlockCost.isSecondHalf(entry.state())) {
+            return 3;
+        }
         if (entry.blockEntityData() != null) {
             return 1;
         }

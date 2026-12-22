@@ -8,9 +8,15 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @EventBusSubscriber(modid = LTWTerraformerTool.MOD_ID)
 public final class ModCommands {
@@ -21,6 +27,15 @@ public final class ModCommands {
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("ltwterraformer")
                 .then(Commands.literal("undo").executes(context -> undo(context.getSource())))
+                .then(Commands.literal("redo").executes(context -> redo(context.getSource())))
+                .then(Commands.literal("palette")
+                        .then(Commands.literal("pick").executes(context -> pickMaterial(context.getSource(), false)))
+                        .then(Commands.literal("add").executes(context -> pickMaterial(context.getSource(), true)))
+                        .then(Commands.literal("clear").executes(context -> removeMaterial(context.getSource(), -1)))
+                        .then(Commands.literal("remove")
+                                .then(Commands.argument("index", IntegerArgumentType.integer(0, ToolData.MAX_PALETTE - 1))
+                                        .executes(context -> removeMaterial(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "index"))))))
                 .then(Commands.literal("cycle").executes(context -> cycleHeldTool(context.getSource(), true)))
                 .then(Commands.literal("cycle_back").executes(context -> cycleHeldTool(context.getSource(), false)))
                 .then(Commands.literal("area")
@@ -75,10 +90,18 @@ public final class ModCommands {
                                         .suggests((context, builder) -> suggestStructures(context.getSource(), builder).buildFuture())
                                         .executes(ModCommands::deleteStructure)))
                         .then(Commands.literal("adjust_height")
-                                .then(Commands.argument("amount", IntegerArgumentType.integer(-1, 1))
+                                .then(Commands.argument("amount", IntegerArgumentType.integer(-16, 16))
                                         .executes(ModCommands::adjustStructureHeight)))
                         .then(Commands.literal("refresh").executes(context -> refreshStructures(context.getSource())))
                         .then(Commands.literal("rotate").executes(context -> rotateStructure(context.getSource())))
+                        .then(Commands.literal("mirror").executes(context -> toggleMirror(context.getSource())))
+                        .then(Commands.literal("partial").executes(context -> togglePartial(context.getSource())))
+                        .then(Commands.literal("pin").executes(context -> togglePin(context.getSource())))
+                        .then(Commands.literal("nudge")
+                                .then(Commands.argument("x", IntegerArgumentType.integer(-64, 64))
+                                        .then(Commands.argument("y", IntegerArgumentType.integer(-64, 64))
+                                                .then(Commands.argument("z", IntegerArgumentType.integer(-64, 64))
+                                                        .executes(ModCommands::nudge)))))
                         .then(Commands.literal("air").executes(context -> toggleStructureAir(context.getSource())))
                         .then(Commands.literal("clear").executes(context -> clearStructureSelection(context.getSource())))
                         .then(Commands.literal("list").executes(context -> listStructures(context.getSource())))));
@@ -97,8 +120,136 @@ public final class ModCommands {
             source.sendFailure(Component.translatable("command.ltwterraformer.nothing_to_undo"));
             return 0;
         }
-        source.sendSuccess(() -> Component.translatable("command.ltwterraformer.undone", restored), false);
+        tell(source, Component.translatable("command.ltwterraformer.undone", restored));
         return restored;
+    }
+
+    private static int redo(CommandSourceStack source) {
+        ServerPlayer player = player(source);
+        if (player == null) {
+            return 0;
+        }
+        int repeated = UndoManager.redo(player);
+        if (repeated == 0) {
+            source.sendFailure(Component.translatable("command.ltwterraformer.nothing_to_redo"));
+            return 0;
+        }
+        tell(source, Component.translatable("command.ltwterraformer.redone", repeated));
+        return repeated;
+    }
+
+    private static int pickMaterial(CommandSourceStack source, boolean add) {
+        ServerPlayer player = player(source);
+        ItemStack stack = player == null ? ItemStack.EMPTY : creativeTool(player);
+        if (stack.isEmpty()) {
+            source.sendFailure(Component.translatable("command.ltwterraformer.hold_creative"));
+            return 0;
+        }
+        return CreativeTerraformerItem.pickMaterial(player, stack, add) ? 1 : 0;
+    }
+
+    /** Takes one material out of the brush, or all of them when {@code index} is negative. */
+    private static int removeMaterial(CommandSourceStack source, int index) {
+        ServerPlayer player = player(source);
+        ItemStack stack = player == null ? ItemStack.EMPTY : creativeTool(player);
+        if (stack.isEmpty()) {
+            source.sendFailure(Component.translatable("command.ltwterraformer.hold_creative"));
+            return 0;
+        }
+        List<BlockState> palette = new ArrayList<>(ToolData.palette(stack));
+        if (index >= palette.size()) {
+            return 0;
+        }
+        if (index < 0) {
+            palette.clear();
+        } else {
+            palette.remove(index);
+        }
+        ToolData.setPalette(stack, palette);
+        tell(source, Component.translatable("message.ltwterraformer.palette_size", palette.size()));
+        return 1;
+    }
+
+    private static int toggleMirror(CommandSourceStack source) {
+        ServerPlayer player = player(source);
+        ItemStack stack = player == null ? ItemStack.EMPTY : structureEditor(player);
+        if (stack.isEmpty()) {
+            source.sendFailure(Component.translatable("command.ltwterraformer.hold_structure_editor"));
+            return 0;
+        }
+        boolean mirror = !ToolData.pasteMirror(stack);
+        ToolData.setPasteMirror(stack, mirror);
+        tell(source, Component.translatable(mirror
+                ? "message.ltwterraformer.structure_mirror_on" : "message.ltwterraformer.structure_mirror_off"));
+        return 1;
+    }
+
+    private static int togglePartial(CommandSourceStack source) {
+        ServerPlayer player = player(source);
+        ItemStack stack = player == null ? ItemStack.EMPTY : structureEditor(player);
+        if (stack.isEmpty()) {
+            source.sendFailure(Component.translatable("command.ltwterraformer.hold_structure_editor"));
+            return 0;
+        }
+        boolean partial = !ToolData.pastePartial(stack);
+        ToolData.setPastePartial(stack, partial);
+        tell(source, Component.translatable(partial
+                ? "message.ltwterraformer.structure_partial_on" : "message.ltwterraformer.structure_partial_off"));
+        return 1;
+    }
+
+    /** Locks the paste to the spot being aimed at, or lets it follow the crosshair again. */
+    private static int togglePin(CommandSourceStack source) {
+        ServerPlayer player = player(source);
+        ItemStack stack = player == null ? ItemStack.EMPTY : structureEditor(player);
+        if (stack.isEmpty()) {
+            source.sendFailure(Component.translatable("command.ltwterraformer.hold_structure_editor"));
+            return 0;
+        }
+        String dimension = player.level().dimension().location().toString();
+        if (ToolData.pastePin(stack, dimension).isPresent()) {
+            ToolData.clearPastePin(stack);
+            tell(source, Component.translatable("message.ltwterraformer.structure_unpinned"));
+            return 1;
+        }
+        HitResult hit = player.pick(StructureEditorItem.reach(player), 1.0F, false);
+        if (!(hit instanceof BlockHitResult blockHit) || hit.getType() != HitResult.Type.BLOCK) {
+            source.sendFailure(Component.translatable("message.ltwterraformer.structure_pin_nothing"));
+            return 0;
+        }
+        ToolData.setPastePin(stack, StructureEditorItem.pasteOrigin(player.level(), stack, blockHit.getBlockPos(),
+                blockHit.getDirection()).orElseThrow(), dimension);
+        tell(source, Component.translatable("message.ltwterraformer.structure_pinned"));
+        return 1;
+    }
+
+    /** Moves a pinned paste; an unpinned one only takes the height, as an offset from the aimed block. */
+    private static int nudge(CommandContext<CommandSourceStack> context) {
+        ServerPlayer player = player(context.getSource());
+        ItemStack stack = player == null ? ItemStack.EMPTY : structureEditor(player);
+        if (stack.isEmpty()) {
+            context.getSource().sendFailure(Component.translatable("command.ltwterraformer.hold_structure_editor"));
+            return 0;
+        }
+        int x = IntegerArgumentType.getInteger(context, "x");
+        int y = IntegerArgumentType.getInteger(context, "y");
+        int z = IntegerArgumentType.getInteger(context, "z");
+        String dimension = player.level().dimension().location().toString();
+        var pin = ToolData.pastePin(stack, dimension);
+        if (pin.isPresent()) {
+            ToolData.setPastePin(stack, pin.get().offset(x, y, z), dimension);
+        } else {
+            ToolData.setPasteOffsetY(stack, ToolData.pasteOffsetY(stack) + y);
+        }
+        return 1;
+    }
+
+    /** Tool feedback goes above the hotbar: it follows key presses and would otherwise flood the chat. */
+    private static void tell(CommandSourceStack source, Component message) {
+        ServerPlayer player = source.getPlayer();
+        if (player != null) {
+            player.displayClientMessage(message, true);
+        }
     }
 
     private static int cycleHeldTool(CommandSourceStack source, boolean forward) {
@@ -110,20 +261,20 @@ public final class ModCommands {
         if (stack.is(ModItems.CREATIVE_TERRAFORMER.get())) {
             TerraformMode next = forward ? ToolData.mode(stack).next() : ToolData.mode(stack).previous();
             ToolData.setMode(stack, next);
-            source.sendSuccess(() -> Component.translatable("message.ltwterraformer.mode", next.displayName()), false);
+            tell(source, Component.translatable("message.ltwterraformer.mode", next.displayName()));
             return 1;
         }
         if (stack.is(ModItems.SURVIVAL_BUILDER_WAND.get())) {
             WandRestriction next = forward
                     ? ToolData.restriction(stack).next() : ToolData.restriction(stack).previous();
             ToolData.setRestriction(stack, next);
-            source.sendSuccess(() -> Component.translatable("message.ltwterraformer.restriction", next.displayName()), false);
+            tell(source, Component.translatable("message.ltwterraformer.restriction", next.displayName()));
             return 1;
         }
         if (stack.is(ModItems.STRUCTURE_EDITOR.get())) {
             StructureEditorMode next = ToolData.editorMode(stack).next();
             ToolData.setEditorMode(stack, next);
-            source.sendSuccess(() -> Component.translatable("message.ltwterraformer.structure_mode", next.displayName()), false);
+            tell(source, Component.translatable("message.ltwterraformer.structure_mode", next.displayName()));
             return 1;
         }
         source.sendFailure(Component.translatable("command.ltwterraformer.hold_tool"));
@@ -141,7 +292,7 @@ public final class ModCommands {
             return 0;
         }
         ToolData.setMode(stack, mode);
-        context.getSource().sendSuccess(() -> Component.translatable("message.ltwterraformer.mode", mode.displayName()), false);
+        tell(context.getSource(), Component.translatable("message.ltwterraformer.mode", mode.displayName()));
         return 1;
     }
 
@@ -156,7 +307,7 @@ public final class ModCommands {
             return 0;
         }
         ToolData.setShape(stack, shape);
-        context.getSource().sendSuccess(() -> Component.translatable("message.ltwterraformer.shape", shape.displayName()), false);
+        tell(context.getSource(), Component.translatable("message.ltwterraformer.shape", shape.displayName()));
         return 1;
     }
 
@@ -169,7 +320,7 @@ public final class ModCommands {
         }
         int radius = IntegerArgumentType.getInteger(context, "radius");
         ToolData.setRadius(stack, radius);
-        context.getSource().sendSuccess(() -> Component.translatable("message.ltwterraformer.radius", radius), false);
+        tell(context.getSource(), Component.translatable("message.ltwterraformer.radius", radius));
         return radius;
     }
 
@@ -180,8 +331,13 @@ public final class ModCommands {
         if (held.is(ModItems.SURVIVAL_BUILDER_WAND.get()) && ToolData.restriction(held).twoPoint()) {
             int extra = Math.clamp(ToolData.wandExtraHeight(held) + amount, 0, ToolData.MAX_WAND_EXTRA_HEIGHT);
             ToolData.setWandExtraHeight(held, extra);
-            context.getSource().sendSuccess(() -> Component.translatable("message.ltwterraformer.extra_height", extra), false);
+            tell(context.getSource(), Component.translatable("message.ltwterraformer.extra_height", extra));
             return 1;
+        }
+        if (held.is(ModItems.SURVIVAL_BUILDER_WAND.get()) && ToolData.restriction(held).limited()) {
+            int limit = ToolData.stepWandLimit(held, amount);
+            tell(context.getSource(), Component.translatable("message.ltwterraformer.wand_limit", limit));
+            return limit;
         }
         ItemStack stack = held.is(ModItems.CREATIVE_TERRAFORMER.get()) ? held : ItemStack.EMPTY;
         if (stack.isEmpty()) {
@@ -191,12 +347,12 @@ public final class ModCommands {
         if (ToolData.shape(stack) == BrushShape.SELECTION) {
             int extra = Math.clamp(ToolData.areaExtraHeight(stack) + amount, 0, ToolData.MAX_AREA_EXTRA_HEIGHT);
             ToolData.setAreaExtraHeight(stack, extra);
-            context.getSource().sendSuccess(() -> Component.translatable("message.ltwterraformer.extra_height", extra), false);
+            tell(context.getSource(), Component.translatable("message.ltwterraformer.extra_height", extra));
             return 1;
         }
         int radius = Math.clamp(ToolData.radius(stack) + amount, 1, TerrainOperations.MAX_RADIUS);
         ToolData.setRadius(stack, radius);
-        context.getSource().sendSuccess(() -> Component.translatable("message.ltwterraformer.radius", radius), false);
+        tell(context.getSource(), Component.translatable("message.ltwterraformer.radius", radius));
         return radius;
     }
 
@@ -212,7 +368,7 @@ public final class ModCommands {
             source.sendFailure(Component.translatable("command.ltwterraformer.hold_tool"));
             return 0;
         }
-        source.sendSuccess(() -> Component.translatable("message.ltwterraformer.area_cleared"), false);
+        tell(source, Component.translatable("message.ltwterraformer.area_cleared"));
         return 1;
     }
 
@@ -225,7 +381,7 @@ public final class ModCommands {
         }
         int extra = IntegerArgumentType.getInteger(context, "extra");
         ToolData.setAreaExtraHeight(stack, extra);
-        context.getSource().sendSuccess(() -> Component.translatable("message.ltwterraformer.extra_height", extra), false);
+        tell(context.getSource(), Component.translatable("message.ltwterraformer.extra_height", extra));
         return 1;
     }
 
@@ -240,8 +396,8 @@ public final class ModCommands {
             return 0;
         }
         ToolData.setRestriction(stack, restriction);
-        context.getSource().sendSuccess(() -> Component.translatable(
-                "message.ltwterraformer.restriction", restriction.displayName()), false);
+        tell(context.getSource(), Component.translatable(
+                "message.ltwterraformer.restriction", restriction.displayName()));
         return 1;
     }
 
@@ -294,8 +450,8 @@ public final class ModCommands {
             ToolData.adjustSelectionCeiling(stack, -amount);
             return 0;
         }
-        context.getSource().sendSuccess(() -> Component.translatable(
-                "message.ltwterraformer.structure_ceiling", ceiling.getAsInt(), height), false);
+        tell(context.getSource(), Component.translatable(
+                "message.ltwterraformer.structure_ceiling", ceiling.getAsInt(), height));
         return 1;
     }
 
@@ -318,7 +474,7 @@ public final class ModCommands {
         }
         int rotation = (ToolData.pasteRotation(stack) + 1) & 3;
         ToolData.setPasteRotation(stack, rotation);
-        source.sendSuccess(() -> Component.translatable("message.ltwterraformer.structure_rotation", rotation * 90), false);
+        tell(source, Component.translatable("message.ltwterraformer.structure_rotation", rotation * 90));
         return 1;
     }
 
@@ -331,8 +487,8 @@ public final class ModCommands {
         }
         boolean skipAir = !ToolData.pasteSkipAir(stack);
         ToolData.setPasteSkipAir(stack, skipAir);
-        source.sendSuccess(() -> Component.translatable(skipAir
-                ? "message.ltwterraformer.structure_air_keep" : "message.ltwterraformer.structure_air_replace"), false);
+        tell(source, Component.translatable(skipAir
+                ? "message.ltwterraformer.structure_air_keep" : "message.ltwterraformer.structure_air_replace"));
         return 1;
     }
 
@@ -345,7 +501,7 @@ public final class ModCommands {
         }
         ToolData.clearSelection(stack);
         ToolData.setEditorMode(stack, StructureEditorMode.SELECT);
-        source.sendSuccess(() -> Component.translatable("message.ltwterraformer.structure_selection_cleared"), false);
+        tell(source, Component.translatable("message.ltwterraformer.structure_selection_cleared"));
         return 1;
     }
 

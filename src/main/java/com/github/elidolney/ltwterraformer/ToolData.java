@@ -3,12 +3,15 @@ package com.github.elidolney.ltwterraformer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -43,6 +46,19 @@ public final class ToolData {
     private static final String WAND_DIMENSION = "WandBoxDimension";
     private static final String WAND_EXTRA_HEIGHT = "WandBoxExtraHeight";
 
+    private static final String PALETTE = "BrushPalette";
+    private static final String WAND_LIMIT = "WandLimit";
+    private static final String PASTE_MIRROR = "PasteMirror";
+    private static final String PASTE_OFFSET_Y = "PasteOffsetY";
+    private static final String PASTE_PIN = "PastePin";
+    private static final String PASTE_PIN_DIMENSION = "PastePinDimension";
+    private static final String PASTE_PARTIAL = "PastePartial";
+    private static final String ACTIVE_REVISION = "ActiveStructureRevision";
+
+    /** Blocks a mixed brush can hold; repeating one makes it more common. */
+    public static final int MAX_PALETTE = 16;
+    public static final int MAX_PASTE_OFFSET = 64;
+    private static final int[] WAND_LIMITS = {1, 2, 3, 5, 9, 16, 25, 32, 49, 64, 81, 128, 256};
     public static final int MAX_AREA_EXTRA_HEIGHT = 255;
     public static final int MAX_WAND_EXTRA_HEIGHT = 63;
 
@@ -78,6 +94,63 @@ public final class ToolData {
         CompoundTag tag = tag(stack);
         tag.putString(SHAPE, shape.id());
         write(stack, tag);
+    }
+
+    /** Block states of the mixed brush; repeats count as extra weight. Empty when no mix was picked. */
+    public static List<BlockState> palette(ItemStack stack) {
+        ListTag list = tag(stack).getList(PALETTE, Tag.TAG_COMPOUND);
+        List<BlockState> states = new ArrayList<>(list.size());
+        for (int i = 0; i < Math.min(list.size(), MAX_PALETTE); i++) {
+            BlockState state = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), list.getCompound(i));
+            if (!state.isAir()) {
+                states.add(state);
+            }
+        }
+        return states;
+    }
+
+    public static void setPalette(ItemStack stack, List<BlockState> states) {
+        CompoundTag tag = tag(stack);
+        ListTag list = new ListTag();
+        for (BlockState state : states.subList(0, Math.min(states.size(), MAX_PALETTE))) {
+            list.add(NbtUtils.writeBlockState(state));
+        }
+        if (list.isEmpty()) {
+            tag.remove(PALETTE);
+        } else {
+            tag.put(PALETTE, list);
+        }
+        write(stack, tag);
+    }
+
+    /** Most blocks one click of a wand pattern may place, within what that pattern allows. */
+    public static int wandLimit(ItemStack stack) {
+        WandRestriction restriction = restriction(stack);
+        int chosen = tag(stack).getCompound(WAND_LIMIT).getInt(restriction.id());
+        return chosen <= 0 ? restriction.defaultLimit() : Math.min(chosen, restriction.maxLimit());
+    }
+
+    /** Steps the current pattern's limit through a list of useful sizes. */
+    public static int stepWandLimit(ItemStack stack, int direction) {
+        WandRestriction restriction = restriction(stack);
+        int current = wandLimit(stack);
+        int next = current;
+        for (int size : WAND_LIMITS) {
+            if (direction > 0 && size > current) {
+                next = size;
+                break;
+            }
+            if (direction < 0 && size < current) {
+                next = size;
+            }
+        }
+        next = Math.min(next, restriction.maxLimit());
+        CompoundTag tag = tag(stack);
+        CompoundTag limits = tag.getCompound(WAND_LIMIT);
+        limits.putInt(restriction.id(), next);
+        tag.put(WAND_LIMIT, limits);
+        write(stack, tag);
+        return next;
     }
 
     public static WandRestriction restriction(ItemStack stack) {
@@ -306,6 +379,9 @@ public final class ToolData {
         tag.remove(ACTIVE_SIZE_Z);
         tag.remove(ACTIVE_MATERIALS);
         tag.remove(ACTIVE_BLOCK_COUNT);
+        tag.remove(ACTIVE_REVISION);
+        tag.remove(PASTE_PIN);
+        tag.remove(PASTE_PIN_DIMENSION);
         write(stack, tag);
     }
 
@@ -353,6 +429,69 @@ public final class ToolData {
     public static void setPasteSkipAir(ItemStack stack, boolean skipAir) {
         CompoundTag tag = tag(stack);
         tag.putBoolean(PASTE_SKIP_AIR, skipAir);
+        write(stack, tag);
+    }
+
+    /** When true the blueprint is flipped left to right before it is rotated. */
+    public static boolean pasteMirror(ItemStack stack) {
+        return tag(stack).getBoolean(PASTE_MIRROR);
+    }
+
+    public static void setPasteMirror(ItemStack stack, boolean mirror) {
+        CompoundTag tag = tag(stack);
+        tag.putBoolean(PASTE_MIRROR, mirror);
+        write(stack, tag);
+    }
+
+    /** Survival: place as much as the carried blocks allow instead of waiting until everything is there. */
+    public static boolean pastePartial(ItemStack stack) {
+        return tag(stack).getBoolean(PASTE_PARTIAL);
+    }
+
+    public static void setPastePartial(ItemStack stack, boolean partial) {
+        CompoundTag tag = tag(stack);
+        tag.putBoolean(PASTE_PARTIAL, partial);
+        write(stack, tag);
+    }
+
+    /** How far above (or below) the aimed block an unpinned paste starts. */
+    public static int pasteOffsetY(ItemStack stack) {
+        return Math.clamp(tag(stack).getInt(PASTE_OFFSET_Y), -MAX_PASTE_OFFSET, MAX_PASTE_OFFSET);
+    }
+
+    public static void setPasteOffsetY(ItemStack stack, int offset) {
+        CompoundTag tag = tag(stack);
+        tag.putInt(PASTE_OFFSET_Y, Math.clamp(offset, -MAX_PASTE_OFFSET, MAX_PASTE_OFFSET));
+        write(stack, tag);
+    }
+
+    /** The spot the paste is locked to, when it is locked in this dimension. */
+    public static Optional<BlockPos> pastePin(ItemStack stack, String dimension) {
+        return dimension.equals(tag(stack).getString(PASTE_PIN_DIMENSION)) ? position(stack, PASTE_PIN) : Optional.empty();
+    }
+
+    public static void setPastePin(ItemStack stack, BlockPos pos, String dimension) {
+        CompoundTag tag = tag(stack);
+        tag.putLong(PASTE_PIN, pos.asLong());
+        tag.putString(PASTE_PIN_DIMENSION, dimension);
+        write(stack, tag);
+    }
+
+    public static void clearPastePin(ItemStack stack) {
+        CompoundTag tag = tag(stack);
+        tag.remove(PASTE_PIN);
+        tag.remove(PASTE_PIN_DIMENSION);
+        write(stack, tag);
+    }
+
+    /** Changes whenever other blocks become active, so the client knows its preview is out of date. */
+    public static long activeRevision(ItemStack stack) {
+        return tag(stack).getLong(ACTIVE_REVISION);
+    }
+
+    public static void setActiveRevision(ItemStack stack, long revision) {
+        CompoundTag tag = tag(stack);
+        tag.putLong(ACTIVE_REVISION, revision);
         write(stack, tag);
     }
 
